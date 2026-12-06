@@ -60,7 +60,7 @@ def _cname_chain(host: str) -> list[str]:
 
 
 class WebSearchTool(Tool):
-    """OpenAI web search (included in the provided key). One instance per club, so it
+    """OpenAI web search. One instance per club, so it
     can count its own calls and tokens for the cost estimate."""
     name = "web_search"
     description = "Searches the web and returns a short answer with the source URLs."
