@@ -132,6 +132,98 @@ def inspect_ticketing_page(url: str) -> str:
     return "\n".join(report)[:4000]
 
 
+# Link text / URL words that point to legal or "about" pages.
+LEGAL_WORDS = ("mentions", "legal", "légal", "cgv", "cgu", "conditions", "terms", "about",
+               "a-propos", "à propos", "qui-sommes", "qui sommes", "imprint", "impressum",
+               "societe", "société", "entreprise", "company")
+LEGAL_PATHS = ("/mentions-legales", "/cgv", "/legal")  # tried when no link is found
+# Signals that a sentence names a company: legal forms, registry numbers, publisher wording.
+# Legal forms and registry words are matched case-sensitively, so French "sa" ≠ "SA".
+LEGAL_FORM_RE = re.compile(
+    r"\b(?:SAS|SASU|SARL|EURL|SA|SCOP|SCIC|SNC|GIE|GmbH|AG|Ltd|Limited|Inc|LLC|B\.V|S\.L|S\.p\.A"
+    r"|RCS|SIREN|SIRET)\b")
+COMPANY_PHRASE_RE = re.compile(
+    r"\b(?:capital (?:social )?de|immatricul|soci[ée]t[ée]|[ée]dit[ée] par|exploit[ée] par"
+    r"|op[ée]r[ée] par|publi[ée] par|operated by|published by|owned by|marque (?:d[ée]pos[ée]e )?de"
+    r"|trademark of|filiale|subsidiary|copyright)|©", re.I)
+TAG_RE = r"<(?:\"[^\"]*\"|'[^']*'|[^'\">])*>"  # a tag, even with '>' inside quoted attributes
+
+
+def _page_text(html: str) -> str:
+    html = re.sub(r"(?is)<(script|style|noscript|svg)\b.*?</\1>", " ", html)
+    html = re.sub(r"(?i)<(?:br|/p|/div|/li|/h\d|/td|/tr)\b" + TAG_RE[1:], "\n", html)
+    text = re.sub(TAG_RE, " ", html)
+    for ent, ch in (("&nbsp;", " "), ("&amp;", "&"), ("&#039;", "'"), ("&rsquo;", "'"), ("&copy;", "©")):
+        text = text.replace(ent, ch)
+    return text
+
+
+def _company_sentences(html: str) -> list[str]:
+    found = []
+    for line in _page_text(html).split("\n"):
+        for s in re.split(r"(?<=[.!?])\s+", line):
+            s = " ".join(s.split())
+            if (15 <= len(s) <= 400 and s not in found
+                    and (LEGAL_FORM_RE.search(s) or COMPANY_PHRASE_RE.search(s))):
+                found.append(s)
+    return found
+
+
+def _get(url: str):
+    try:
+        r = requests.get(url, headers=HEADERS, timeout=12, allow_redirects=True)
+        return r if r.ok else None
+    except Exception:
+        return None
+
+
+@tool
+def who_operates(domain: str) -> str:
+    """Finds the company that operates a ticketing domain. Reads the domain's homepage
+    and its legal pages (mentions légales, CGV, about) and returns the sentences
+    that name a company (legal form, RCS/SIREN, 'édité par', 'operated by', ©...).
+    Call it on every ticketing domain you find, to get the company behind it.
+
+    Args:
+        domain: a domain seen on the ticketing flow, e.g. "billetterie.lmbc.fr" or "eventori.io".
+    """
+    host = urlparse(domain if "://" in domain else f"https://{domain}").hostname or domain
+    hosts = [host]
+    base = ".".join(host.split(".")[-2:])
+    if base != host:
+        hosts.append(base)  # a white-label sub-domain: also read the parent site
+
+    report = []
+    for h in hosts:
+        home = _get(f"https://{h}") or _get(f"http://{h}")
+        if home is None:
+            report.append(f"## {h}: could not open")
+            continue
+        pages = [home.url]
+        for href, label in re.findall(r'<a[^>]+href=["\']([^"\'#]+)["\'][^>]*>(.*?)</a>', home.text, re.I | re.S):
+            full = urljoin(home.url, href)
+            label = re.sub(r"<[^>]+>", " ", label).lower()
+            if (any(w in full.lower() or w in label for w in LEGAL_WORDS)
+                    and urlparse(full).scheme in ("http", "https") and full not in pages):
+                pages.append(full)
+        if len(pages) == 1:
+            pages += [urljoin(home.url, p) for p in LEGAL_PATHS]
+
+        found, read = False, set()
+        for i, url in enumerate(pages[:5]):
+            r = home if i == 0 else _get(url)
+            if r is None or r.url in read:  # several links can redirect to the same page
+                continue
+            read.add(r.url)
+            sentences = _company_sentences(r.text)[:8]
+            if sentences:
+                found = found or any(LEGAL_FORM_RE.search(s) for s in sentences)
+                report.append(f"## {r.url}\n" + "\n".join(f"- {s}" for s in sentences))
+        if found:
+            break  # the domain itself names a registered company: skip the parent site
+    return ("\n".join(report) or f"No company sentence found for {domain}.")[:4000]
+
+
 # --- the agent ---------------------------------------------------------------------------
 TASK = """Find the ONLINE TICKETING PROVIDER currently used by this French sports club.
 Club: {club} | Sport: {sport}
@@ -143,15 +235,20 @@ Method:
    Clubs often use a white-label sub-domain (billetterie.club.fr): the CNAME, redirects,
    external domains and footers ("propulsé par", "powered by") reveal the real provider.
    Ignore generic domains (Google, Facebook, analytics, CDNs, payment processors).
-3. If a domain looks like a ticketing vendor you do not know, search it to confirm
-   what company it is. If the pages give nothing, search the web for clues.
+3. For any ticketing domain you find, call who_operates(domain) to get the company.
+   If the pages give nothing, search the web for clues.
 Rules:
+- provider = the company that SELLS AND OPERATES the ticketing platform.
+  - Not the product or brand name.
+  - Not the parent group (stop at the company a club signs with, not its shareholder).
+  - Not the host or the website builder.
+- provider_website = that company's own website domain.
 - Prefer evidence from the club's own ticketing page over news articles.
 - Resale sites (StubHub, Viagogo, SeatPick...) are NOT the provider.
 - provider = "none" if the club sells no tickets online; "unknown" if you cannot tell.
 - Do at most 4 web searches.
 Return with final_answer a Python dict with exactly these keys:
-  provider (lowercase short name), provider_website (domain), ticketing_url,
+  provider (the company's lowercase short name), provider_website (domain), ticketing_url,
   confidence ("high" = seen on the ticketing page, "medium" = from a search result,
   "low" = guess), evidence (one sentence a sales rep can check).
 """
@@ -159,7 +256,7 @@ Return with final_answer a Python dict with exactly these keys:
 
 def make_agent(search):
     model = OpenAIServerModel(model_id=AGENT_MODEL, temperature=0)
-    return CodeAgent(tools=[search, inspect_ticketing_page], model=model,
+    return CodeAgent(tools=[search, inspect_ticketing_page, who_operates], model=model,
                      max_steps=8, verbosity_level=0)
 
 
