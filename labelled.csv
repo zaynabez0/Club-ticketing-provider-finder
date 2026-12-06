@@ -1,0 +1,21 @@
+club_name,sport,expected_provider
+LDLC ASVEL,basketball,seetickets
+SLUC Nancy,basketball,wetix
+Fos Provence Basket,basketball,seetickets
+Sharks d'Antibes,basketball,wiremind
+Angers,football,wiremind
+Lille,football,fanxp
+Montpellier,football,EAS
+Valenciennes,football,wetix
+Handball Club Cournon d'Auvergne,handball,sulf
+Pontault-Combault Handball,handball,weezevent
+Valence Drôme Handball,handball,sulf
+Boxers de Bordeaux,hockey,sulf
+Dogs de Cholet,hockey,billetweb
+Ours de Villard-de-Lans,hockey,billetweb
+RC Toulon,rugby,fanxp
+SU Agen Lot-et-Garonne,rugby,wetix
+Racing Club Narbonnais,rugby,weezevent
+Rouen Normandie Rugby,rugby,EAS
+Arago de Sète,volley,billetweb
+Paris Volley,volley,weezevent

@@ -1,0 +1,23 @@
+# Secrets
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+provider2/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Script outputs (inputs clubs.csv and labelled.csv stay tracked)
+results.csv
+run*.csv
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+
