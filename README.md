@@ -9,13 +9,11 @@ One smolagents `CodeAgent` per club, with three tools:
 
 | Tool | What it does | Cost |
 |---|---|---|
-| `web_search` | OpenAI web search: finds the official site and billetterie page | paid (OpenAI) |
-| `inspect_ticketing_page` | Opens a page and its ticketing links: redirects, DNS CNAME records, external domains, "powered by" mentions | free |
-| `who_operates` | Reads a domain's homepage and legal pages to find the company behind it | free |
+| `web_search` | OpenAI web search: finds the official site and billetterie page |
+| `inspect_ticketing_page` | Opens a page and its ticketing links: redirects, DNS CNAME records, external domains, "powered by" mentions |
+| `who_operates` | Reads a domain's homepage and legal pages to find the company behind it |
 
-White-label ticketing (e.g. `billetterie.club.fr`) usually gives the provider away
-through a redirect, a CNAME, a script or a "propulsé par" footer. The agent starts
-with no list of providers: it works the provider out from these clues. After the run,
+White-label ticketing usually gives the provider away through a redirect, a CNAME, a script or a "propulsé par" footer. The agent starts with no list of providers: it works the provider out from these clues. After the run,
 a confidence score is computed in Python from what the tools actually observed.
 Clubs run in parallel (8 threads by default).
 
@@ -42,24 +40,25 @@ From the repository root:
 
 ```bash
 pip install -r requirements.txt
-echo 'OPENAI_API_KEY=sk-...' > .env   # read automatically, ignored by git
-python -m find_provider clubs.csv     # -> results.csv
+echo 'OPENAI_API_KEY=sk-...' > .env
+python -m find_provider clubs.csv     # -> outputs results.csv by default
 ```
 
-Options: `-o other.csv`, `--workers 8`. Rows are written as soon as they are ready,
-so an interrupted run keeps the clubs already done.
+Options: 
+`-o other.csv`: names the output as other.csv
+`--workers 6`: sets to 6 the number of workers (number of clubs processed in parallel)
 
 To render JavaScript-built pages, also run `python -m playwright install chromium`.
 Without it, those pages are read as plain HTML.
 
-Environment variables (all optional except the key):
+Environment variables:
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `OPENAI_API_KEY` | (required) | OpenAI key |
 | `AGENT_MODEL` | `gpt-4.1-mini` | model that drives the agent |
 | `SEARCH_MODEL` | `gpt-4.1-mini` | model used for web search |
-| `PRICE_IN_PER_M`, `PRICE_OUT_PER_M`, `PRICE_PER_SEARCH` | 0.40, 1.60, 0.025 | prices for the cost estimate (check openai.com/api/pricing) |
+| `PRICE_IN_PER_M`, `PRICE_OUT_PER_M`, `PRICE_PER_SEARCH` | 0.40, 1.60, 0.025 | prices for the cost estimate (from openai.com/api/pricing) |
 | `RENDER_JS` | `auto` | browser rendering: `auto`, `always` or `never` |
 
 Each block of code the agent runs, tool calls included, may take up to

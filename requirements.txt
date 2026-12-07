@@ -2,4 +2,4 @@ smolagents[openai]>=1.26
 requests
 dnspython
 python-dotenv
-playwright  # renders JavaScript-built pages. Then run: python -m playwright install chromium
+playwright  # renders JavaScript-built pages; its browser is installed by setup.sh
