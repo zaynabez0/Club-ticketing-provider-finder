@@ -80,10 +80,9 @@ def run_club(row):
         "sport": sport,
         "provider": _text(out.get("provider"), "unknown").lower(),
         "legal_entity": _first_words(out.get("legal_entity"), LEGAL_ENTITY_MAX_WORDS),
-        "club_website": _text(out.get("club_website")),
         "provider_website": _text(out.get("provider_website")),
         "ticketing_url": _text(out.get("ticketing_url")),
-        "confidence": _text(out.get("confidence"), "low").lower(),
+        "confidence": "",  # filled by score_confidence below
         "evidence": _text(out.get("evidence")),
         "seconds": round(time.time() - start, 1),
         "est_cost_usd": round(cost, 4),
@@ -93,20 +92,16 @@ def run_club(row):
     if result["provider"] == "none" and result["ticketing_url"]:
         result["provider"] = "unknown"
         result["evidence"] = "Ticketing page found but provider not identified. " + result["evidence"]
-    # "unknown" can never be high confidence.
-    if result["provider"] == "unknown":
-        result["confidence"] = "low"
 
-    # Objective confidence: replaces `confidence`; the model's own value is kept aside.
-    confidence_model = result["confidence"]
+    # Objective confidence, computed from what the tools observed.
     try:
-        score, band, signals, vendor, conflict = score_confidence(
+        score, band, signals, _, _ = score_confidence(
             {**out, "provider": result["provider"]}, inspect, who, search)
     except Exception as e:  # scoring must never cost the club its row
-        score, band, signals, vendor, conflict = 0.0, "low", "", "", f"scoring error: {e}"[:120]
+        print(f"--- {club}: scoring error: {e} ---", flush=True)
+        score, band, signals = 0.0, "low", ""
     result["confidence"] = band
-    result.update(confidence_score=score, signals=signals, vendor_domain=vendor,
-                  conflict=conflict, confidence_model=confidence_model)
+    result.update(confidence_score=score, signals=signals)
 
     print(f"[{result['seconds']:>5}s ${result['est_cost_usd']:.3f}] {club}: "
           f"{result['provider']} ({result['confidence']})", flush=True)

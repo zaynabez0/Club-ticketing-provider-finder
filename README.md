@@ -67,20 +67,18 @@ Environment variables (all optional except the key):
 | `club_name`, `sport` | from the input |
 | `provider` | ticketing vendor; `none` if the club sells no tickets online, `unknown` if the agent could not tell |
 | `legal_entity` | company behind it (first 2 words) |
-| `club_website`, `provider_website`, `ticketing_url` | links found |
+| `provider_website`, `ticketing_url` | links found |
 | `evidence` | one sentence to check the answer |
 | `confidence` | computed band: `high`, `medium`, `low`, or `n/a` for `none` |
 | `confidence_score` | 0 to 1 |
 | `signals` | observations behind the score, strongest first |
-| `vendor_domain` | domain the observations point to |
-| `conflict` | set when the flow also redirects somewhere unexplained |
-| `confidence_model` | the model's own confidence, for comparison |
 | `seconds`, `est_cost_usd` | time and estimated cost |
 
 ## Confidence score
 
 Each observation has a fixed weight, set in `config.py` (e.g. redirect or CNAME 0.90,
-link 0.45, web search only 0.25). They combine as `1 - product(1 - weight)`.
+link 0.45, web search only 0.25). They combine as `1 - product(1 - weight)`, and the score is lowered when the flow also
+redirects somewhere unexplained.
 `high` is 0.85 or more, `medium` 0.60 or more. The weights are not calibrated.
 
 ## Evaluate
