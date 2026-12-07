@@ -563,6 +563,16 @@ def _text(value, default=""):
     return " ".join(str(value).split()) or default
 
 
+LEGAL_ENTITY_MAX_WORDS = 2
+
+
+def _first_words(value, n: int) -> str:
+    """First n words of a one-line text, without trailing punctuation:
+    'WIREMIND SAS, société au capital…' -> 'WIREMIND SAS'."""
+    words = _text(value).split()[:n]
+    return " ".join(words).rstrip(",;:.-–—(") if words else ""
+
+
 def run_club(row):
     club, sport = row["club_name"].strip(), row["sport"].strip()
     start = time.time()
@@ -591,7 +601,7 @@ def run_club(row):
         "club_name": club,
         "sport": sport,
         "provider": _text(out.get("provider"), "unknown").lower(),
-        "legal_entity": _text(out.get("legal_entity")),
+        "legal_entity": _first_words(out.get("legal_entity"), LEGAL_ENTITY_MAX_WORDS),
         "club_website": _text(out.get("club_website")),
         "provider_website": _text(out.get("provider_website")),
         "ticketing_url": _text(out.get("ticketing_url")),
