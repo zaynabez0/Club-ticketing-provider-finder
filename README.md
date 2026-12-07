@@ -3,6 +3,9 @@
 Takes a CSV of clubs (`club_name,sport`) and writes `results.csv` with the ticketing
 provider of each club.
 
+See [NOTE.md](NOTE.md), a note on how the tool works, how
+far to trust its confidence levels, and the limits I identified limits.
+
 ## How it works
 
 One smolagents `CodeAgent` per club, with three tools:
@@ -32,6 +35,7 @@ evaluate.py       scores a run against labelled clubs
 consistency.py    compares the answers of two runs
 clubs.csv         input
 labelled.csv      expected providers, for evaluation only
+NOTE.md           note for the sales team
 ```
 
 ## Run
