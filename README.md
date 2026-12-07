@@ -85,17 +85,18 @@ link 0.45, web search only 0.25). They combine as `1 - product(1 - weight)`, and
 redirects somewhere unexplained.
 `high` is 0.85 or more, `medium` 0.60 or more. The weights are not calibrated.
 
-## Evaluate
+## Evaluation and consistency
+**Evaluation against labelled data**
 
 ```bash
 python -m find_provider clubs.csv -o run1.csv
-python evaluate.py labelled.csv run1.csv
+python evaluate.py labelled.csv run1.csv # labelled.csv is the labelled data
 ```
 
 Prints accuracy, precision when the agent answers, correctness by confidence level,
 and cost and time per club.
 
-To check that answers are stable, run twice and compare the two runs:
+**Consistency between 2 runs**
 
 ```bash
 python -m find_provider clubs.csv -o run2.csv
@@ -104,5 +105,3 @@ python consistency.py run1.csv run2.csv
 
 Prints the share of clubs with the same provider and provider website on both runs,
 agreement by confidence band, and the clubs whose answers differ.
-`labelled.csv` holds the 20 clubs from the brief and is used **only** for evaluation;
-the agent never sees it. Add your own labelled clubs to it.
