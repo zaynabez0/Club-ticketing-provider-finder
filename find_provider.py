@@ -227,9 +227,13 @@ def who_operates(domain: str) -> str:
 # --- the agent ---------------------------------------------------------------------------
 TASK = """Find the ONLINE TICKETING PROVIDER currently used by this French sports club.
 Club: {club} | Sport: {sport}
-
+Scope: 
+French clubs playing in the top three national divisions of their sport
 Method:
-1. Find the club's official website with web_search (e.g. "{club} {sport} billetterie").
+1. Find the club's official website with web_search (e.g. "{club} {sport} billetterie"). If several clubs match "{club}" + {sport} (other clubs in the same city, women's or
+   amateur sections), pick the one playing at the highest national level and mention
+   the alternatives in evidence. Return its site as club_website and its current
+   division as league.
 2. Call inspect_ticketing_page on the official site and then on its billetterie page.
    Clubs often use a white-label sub-domain (billetterie.club.fr): the CNAME, redirects,
    external domains and footers ("propulsé par", "powered by") reveal the real provider.
@@ -237,17 +241,19 @@ Method:
 3. For any ticketing domain you find, call who_operates(domain) to get the company.
    If the pages give nothing, search the web for clues.
 Rules:
-- provider = the company that SELLS AND OPERATES the ticketing platform.
-  - Not the product or brand name.
-  - Not the parent group (stop at the company a club signs with, not its shareholder).
-  - Not the host or the website builder.
-- provider_website = that company's own website domain.
+- provider = the COMMERCIAL NAME of the ticketing vendor the club works with, as written
+  on the vendor's own website.
+  - Not a product name if the vendor sells several products.
+  - Not the host, the CDN or the website builder.
+- legal_entity = the registered company behind it, as found by who_operates.
+- provider_website = the vendor's own website domain.
 - Prefer evidence from the club's own ticketing page over news articles.
 - Resale sites are NOT the provider.
 - provider = "none" if the club sells no tickets online; "unknown" if you cannot tell.
 - Do at most 4 web searches.
 Return with final_answer a Python dict with exactly these keys:
-  provider (the company's lowercase short name), provider_website (domain), ticketing_url,
+  provider (the vendor's commercial name, lowercase), legal_entity, provider_website
+  (domain), club_website, league, ticketing_url,
   confidence ("high" = seen on the ticketing page, "medium" = from a search result,
   "low" = guess), evidence (one sentence a sales rep can check).
 """
@@ -257,6 +263,13 @@ def make_agent(search):
     model = OpenAIServerModel(model_id=AGENT_MODEL, temperature=0)
     return CodeAgent(tools=[search, inspect_ticketing_page, who_operates], model=model,
                      max_steps=8, verbosity_level=0)
+
+
+def _text(value, default=""):
+    """None, lists, numbers -> clean one-line string."""
+    if value is None:
+        return default
+    return " ".join(str(value).split()) or default
 
 
 def run_club(row):
@@ -272,25 +285,42 @@ def run_club(row):
         print(f"--- {club} failed ---", flush=True)
         traceback.print_exception(cause or e)
         out = {"provider": "unknown", "evidence": f"error: {e}"[:300]}
-    usage = agent.monitor.get_total_token_counts()
-    tok_in = usage.input_tokens + search.tokens_in
-    tok_out = usage.output_tokens + search.tokens_out
+
+    try:
+        usage = agent.monitor.get_total_token_counts()
+        tok_in = usage.input_tokens + search.tokens_in
+        tok_out = usage.output_tokens + search.tokens_out
+    except Exception:
+        tok_in, tok_out = search.tokens_in, search.tokens_out
     cost = (tok_in / 1e6 * PRICE_IN_PER_M + tok_out / 1e6 * PRICE_OUT_PER_M
             + search.calls * PRICE_PER_SEARCH)
+
     result = {
         "club_name": club,
         "sport": sport,
-        "provider": str(out.get("provider", "unknown")).strip().lower() or "unknown",
-        "provider_website": out.get("provider_website", "") or "",
-        "ticketing_url": out.get("ticketing_url", "") or "",
-        "confidence": out.get("confidence", "low"),
-        "evidence": str(out.get("evidence", "")).replace("\n", " "),
+        "provider": _text(out.get("provider"), "unknown").lower(),
+        "legal_entity": _text(out.get("legal_entity")),
+        "club_website": _text(out.get("club_website")),
+        "league": _text(out.get("league")),
+        "provider_website": _text(out.get("provider_website")),
+        "ticketing_url": _text(out.get("ticketing_url")),
+        "confidence": _text(out.get("confidence"), "low").lower(),
+        "evidence": _text(out.get("evidence")),
         "seconds": round(time.time() - start, 1),
         "est_cost_usd": round(cost, 4),
     }
-    print(f"[{result['seconds']:>5}s ${result['est_cost_usd']:.3f}] {club}: {result['provider']} ({result['confidence']})", flush=True)
-    return result
 
+    # A ticketing page was found: the club does sell online, so "none" is wrong.
+    if result["provider"] == "none" and result["ticketing_url"]:
+        result["provider"] = "unknown"
+        result["evidence"] = "Ticketing page found but provider not identified. " + result["evidence"]
+    # "unknown" can never be high confidence.
+    if result["provider"] == "unknown":
+        result["confidence"] = "low"
+
+    print(f"[{result['seconds']:>5}s ${result['est_cost_usd']:.3f}] {club}: "
+          f"{result['provider']} ({result['confidence']})", flush=True)
+    return result
 
 def main():
     p = argparse.ArgumentParser()
