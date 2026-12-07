@@ -229,8 +229,7 @@ TASK = """Find the ONLINE TICKETING PROVIDER currently used by this French sport
 Club: {club} | Sport: {sport}
 
 Method:
-1. Find the club's official website with web_search (it is French; search in French,
-   e.g. "{club} {sport} billetterie").
+1. Find the club's official website with web_search (e.g. "{club} {sport} billetterie").
 2. Call inspect_ticketing_page on the official site and then on its billetterie page.
    Clubs often use a white-label sub-domain (billetterie.club.fr): the CNAME, redirects,
    external domains and footers ("propulsé par", "powered by") reveal the real provider.
@@ -244,7 +243,7 @@ Rules:
   - Not the host or the website builder.
 - provider_website = that company's own website domain.
 - Prefer evidence from the club's own ticketing page over news articles.
-- Resale sites (StubHub, Viagogo, SeatPick...) are NOT the provider.
+- Resale sites are NOT the provider.
 - provider = "none" if the club sells no tickets online; "unknown" if you cannot tell.
 - Do at most 4 web searches.
 Return with final_answer a Python dict with exactly these keys:
