@@ -12,11 +12,6 @@ provider2/
 .mypy_cache/
 .ruff_cache/
 
-# Script inputs/outputs
-clubs.csv
-results.csv
-run*.csv
-
 # Editors / OS
 .vscode/
 .idea/

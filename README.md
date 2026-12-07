@@ -33,6 +33,7 @@ find_provider/
   utils.py        text, URL and HTML helpers
 evaluate.py       scores a run against labelled clubs
 consistency.py    compares the answers of two runs
+Results.md        results of two runs on the labelled clubs
 clubs.csv         input
 labelled.csv      expected providers, for evaluation only
 NOTE.md           note for the sales team
@@ -95,6 +96,10 @@ redirects somewhere unexplained.
 `high` is 0.85 or more, `medium` 0.60 or more. The weights are not calibrated.
 
 ## Evaluation and consistency
+
+The results of two runs on the 20 labelled clubs (accuracy, confidence, cost, time,
+consistency) are in [Results.md](Results.md).
+
 **Evaluation against labelled data**
 
 ```bash
