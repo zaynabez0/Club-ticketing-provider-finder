@@ -67,12 +67,12 @@ Environment variables (all optional except the key):
 | `club_name`, `sport` | from the input |
 | `provider` | ticketing vendor; `none` if the club sells no tickets online, `unknown` if the agent could not tell |
 | `legal_entity` | company behind it (first 2 words) |
-| `provider_website`, `ticketing_url` | links found |
-| `evidence` | one sentence to check the answer |
-| `confidence` | computed band: `high`, `medium`, `low`, or `n/a` for `none` |
-| `confidence_score` | 0 to 1 |
-| `signals` | observations behind the score, strongest first |
+| `provider_website` | the vendor's website |
+| `confidence_score` | computed score, 0 to 1 |
+| `confidence` | its band: `high`, `medium`, `low`, or `n/a` for `none` |
 | `seconds`, `est_cost_usd` | time and estimated cost |
+| `signals` | observations behind the score, strongest first |
+| `evidence` | one sentence to check the answer |
 
 ## Confidence score
 

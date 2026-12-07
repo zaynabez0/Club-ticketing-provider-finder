@@ -5,7 +5,7 @@ import traceback
 from smolagents import CodeAgent, OpenAIServerModel
 
 from .confidence import score_confidence
-from .config import (AGENT_MODEL, LEGAL_ENTITY_MAX_WORDS, PRICE_IN_PER_M, PRICE_OUT_PER_M,
+from .config import (AGENT_MODEL, COLUMNS, LEGAL_ENTITY_MAX_WORDS, PRICE_IN_PER_M, PRICE_OUT_PER_M,
                      PRICE_PER_SEARCH)
 from .tools import (InspectTool, WebSearchTool, WhoOperatesTool, inspect_ticketing_page,
                     who_operates)
@@ -105,4 +105,4 @@ def run_club(row):
 
     print(f"[{result['seconds']:>5}s ${result['est_cost_usd']:.3f}] {club}: "
           f"{result['provider']} ({result['confidence']})", flush=True)
-    return result
+    return {column: result[column] for column in COLUMNS}  # ordered; drops ticketing_url

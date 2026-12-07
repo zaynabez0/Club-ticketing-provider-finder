@@ -25,3 +25,7 @@ MIN_NAME_LEN = 3                      # shorter vendor names match too much text
 EMBED_KINDS = ("iframe", "script", "form")  # the three embed signals defined above
 
 LEGAL_ENTITY_MAX_WORDS = 2
+
+# Columns of the results CSV, left to right.
+COLUMNS = ("club_name", "sport", "provider", "legal_entity", "provider_website",
+           "confidence_score", "confidence", "seconds", "est_cost_usd", "signals", "evidence")
