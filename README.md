@@ -4,14 +4,14 @@ Takes a CSV of clubs (`club_name,sport`) and writes `results.csv` with the ticke
 provider of each club.
 
 See [NOTE.md](NOTE.md), a note on how the tool works, how
-far to trust its confidence levels, and the limits I identified limits.
+far to trust its confidence levels, and the limits I identified.
 
 ## How it works
 
 One smolagents `CodeAgent` per club, with three tools:
 
-| Tool | What it does | Cost |
-|---|---|---|
+| Tool | What it does |
+|---|---|
 | `web_search` | OpenAI web search: finds the official site and billetterie page |
 | `inspect_ticketing_page` | Opens a page and its ticketing links: redirects, DNS CNAME records, external domains, "powered by" mentions |
 | `who_operates` | Reads a domain's homepage and legal pages to find the company behind it |
@@ -48,9 +48,14 @@ echo 'OPENAI_API_KEY=sk-...' > .env
 python -m find_provider clubs.csv     # -> outputs results.csv by default
 ```
 
-Options: 
-`-o other.csv`: names the output as other.csv
-`--workers 6`: sets to 6 the number of workers (number of clubs processed in parallel)
+Options:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `-o FILE` | `results.csv` | output file, e.g. `-o run1.csv` |
+| `--workers N` | `8` | number of clubs processed in parallel, e.g. `--workers 6` |
+
+Example: `python -m find_provider clubs.csv -o run1.csv --workers 6`
 
 To render JavaScript-built pages, also run `python -m playwright install chromium`.
 Without it, those pages are read as plain HTML.
