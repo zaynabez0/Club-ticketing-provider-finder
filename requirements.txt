@@ -3,3 +3,4 @@ openai>=1.60
 requests
 dnspython
 python-dotenv
+playwright  # optional: renders JavaScript-built pages. Then run: python -m playwright install chromium

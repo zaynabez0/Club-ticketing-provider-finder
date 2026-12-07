@@ -8,6 +8,7 @@ import argparse
 import csv
 import os
 import re
+import threading
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
@@ -34,17 +35,65 @@ HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; ticketing-finder/0.1)"}
 _openai = OpenAI()
 
 
-def _clues(html: str, base_host: str) -> tuple[list[str], list[str]]:
+# An absolute URL written inside JavaScript or JSON, also in escaped form (https:\/\/host).
+JS_URL_RE = re.compile(r"""["'`](?:https?:)?\\?/\\?/([a-z0-9][a-z0-9.-]*\.[a-z]{2,})(?=[/\\"'`:?#])""", re.I)
+# Markers of a page whose content is built by JavaScript in the browser.
+JS_APP_RE = re.compile(r"""id=["'](?:root|app|__next|__nuxt)["']|__NEXT_DATA__|__NUXT__|ng-version="""
+                       r"""|data-reactroot|enable javascript|activer javascript|javascript is required""", re.I)
+
+
+def _clues(html: str, base_host: str, extra_hosts=()) -> tuple[list[str], list[str]]:
     """Generic clues, no provider list: the external domains the page loads or links to
-    (scripts, iframes, links) and any 'powered by' / 'propulsé par' style mentions."""
-    domains = set()
-    for url in re.findall(r'(?:src|href|action)=["\'](https?://[^"\'/]+)', html):
-        host = urlparse(url).hostname or ""
-        if host and not host.endswith(base_host):
-            domains.add(host)
-    text = re.sub(r"<[^>]+>", " ", html)
+    (scripts, iframes, links), the domains named inside its JavaScript/JSON (widgets and
+    API endpoints of JavaScript-built pages), and any 'powered by' / 'propulsé par'
+    mentions. extra_hosts: hosts the browser contacted while rendering the page."""
+    hosts = {urlparse(u).hostname or "" for u in
+             re.findall(r'(?:src|href|action)=["\'](https?://[^"\'/]+)', html)}
+    for script in re.findall(r"(?is)<script\b[^>]*>(.*?)</script>", html):  # inline JS / JSON
+        hosts.update(m.lower() for m in JS_URL_RE.findall(script))
+    hosts.update(extra_hosts)
+    domains = {h for h in hosts if h and not h.endswith(base_host)}
+    text = re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", html)  # mentions: visible text only
+    text = re.sub(r"<[^>]+>", " ", text)
     mentions = re.findall(r"(?i)(?:propuls[ée]+ par|powered by|billetterie (?:g[ée]r[ée]e )?par|r[ée]alis[ée] par)\s*:?\s*[\w .\-]{2,40}", text)
     return sorted(domains)[:40], [" ".join(m.split()) for m in mentions[:5]]
+
+
+def _needs_js(html: str) -> bool:
+    """True when the raw HTML is probably an empty shell filled in by JavaScript."""
+    body = re.sub(r"(?is)<(script|style|noscript)\b.*?</\1>", " ", html)
+    visible = " ".join(re.sub(r"<[^>]+>", " ", body).split())
+    return len(visible) < 400 or bool(JS_APP_RE.search(html))
+
+
+RENDER_JS = os.getenv("RENDER_JS", "auto")  # auto: only pages that need it | always | never
+_BROWSERS = threading.Semaphore(3)  # at most 3 headless browsers at once, whatever --workers
+
+
+def _render(url: str):
+    """Opens the page in headless Chromium (Playwright) so its JavaScript runs.
+    Returns (final_url, status, rendered_html, hosts_contacted), or None if Playwright
+    is not installed or the page fails. A new browser per call: Playwright objects
+    can't be shared between threads."""
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        return None
+    hosts = set()
+    with _BROWSERS:
+        try:
+            with sync_playwright() as p:
+                browser = p.chromium.launch()
+                try:
+                    page = browser.new_page(user_agent=HEADERS["User-Agent"])
+                    page.on("request", lambda req: hosts.add(urlparse(req.url).hostname or ""))
+                    resp = page.goto(url, wait_until="networkidle", timeout=20000)
+                    page.wait_for_timeout(1000)  # late widgets (ticketing iframes, consent...)
+                    return page.url, (resp.status if resp else 0), page.content(), hosts - {""}
+                finally:
+                    browser.close()
+        except Exception:
+            return None
 
 
 def _cname_chain(host: str) -> list[str]:
@@ -89,7 +138,8 @@ class WebSearchTool(Tool):
 def inspect_ticketing_page(url: str) -> str:
     """Opens a web page (and up to 3 ticketing links found on it) and reports clues about
     who runs the ticketing: final URL after redirects, DNS CNAME records of the host,
-    external domains the page loads scripts/iframes/links from, and 'powered by' /
+    external domains the page loads scripts/iframes/links from or names in its
+    JavaScript (JavaScript-built pages are rendered in a browser), and 'powered by' /
     'propulsé par' mentions. Use it on the club's official website and on its
     'billetterie' page, then work out the provider from these clues.
 
@@ -105,22 +155,35 @@ def inspect_ticketing_page(url: str) -> str:
             seen.add(u)
             try:
                 r = requests.get(u, headers=HEADERS, timeout=12, allow_redirects=True)
+                final_url, status, html = r.url, r.status_code, r.text
             except Exception as e:
-                report.append(f"- {u}: could not open ({type(e).__name__})")
+                r, final_url, status, html = None, u, 0, ""
+                error = type(e).__name__
+            # JavaScript-built page (or blocked / unreachable without a browser): render it.
+            contacted, how = (), "plain HTML"
+            if RENDER_JS == "always" or (RENDER_JS == "auto" and (
+                    r is None or status in (403, 429, 503) or _needs_js(html))):
+                rendered = _render(u)
+                if rendered:
+                    final_url, status, html, contacted = rendered
+                    how = "rendered in a browser (JavaScript executed)"
+                elif r is not None:
+                    how = "plain HTML (looks JavaScript-built; install playwright to render it)"
+            if r is None and not contacted:
+                report.append(f"- {u}: could not open ({error})")
                 continue
-            host = urlparse(r.url).hostname or ""
+            host = urlparse(final_url).hostname or ""
             cnames = _cname_chain(host)
-            html = r.text
             links = re.findall(r'href=["\']([^"\'#]+)', html)
             ticket_links = []
             for href in links:
-                full = urljoin(r.url, href)
+                full = urljoin(final_url, href)
                 if any(w in full.lower() for w in TICKET_WORDS) and full not in ticket_links:
                     ticket_links.append(full)
             base = ".".join(host.split(".")[-2:])
-            domains, mentions = _clues(html, base)
+            domains, mentions = _clues(html, base, contacted)
             report.append(
-                f"- {u} -> final URL {r.url} (HTTP {r.status_code})\n"
+                f"- {u} -> final URL {final_url} (HTTP {status}, {how})\n"
                 f"  CNAME chain: {cnames or 'none'}\n"
                 f"  'powered by' mentions: {mentions or 'none'}\n"
                 f"  external domains used by the page: {domains or 'none'}\n"
@@ -227,13 +290,11 @@ def who_operates(domain: str) -> str:
 # --- the agent ---------------------------------------------------------------------------
 TASK = """Find the ONLINE TICKETING PROVIDER currently used by this French sports club.
 Club: {club} | Sport: {sport}
-Scope: 
-French clubs playing in the top three national divisions of their sport
 Method:
-1. Find the club's official website with web_search (e.g. "{club} {sport} billetterie"). If several clubs match "{club}" + {sport} (other clubs in the same city, women's or
-   amateur sections), pick the one playing at the highest national level and mention
-   the alternatives in evidence. Return its site as club_website and its current
-   division as league.
+1. Find the club's official website with web_search (e.g. "{club} {sport} billetterie").
+   If several clubs match "{club}" + {sport} (other clubs in the same city, women's or
+   amateur sections), mention the alternatives in evidence. Return its site as
+   club_website.
 2. Call inspect_ticketing_page on the official site and then on its billetterie page.
    Clubs often use a white-label sub-domain (billetterie.club.fr): the CNAME, redirects,
    external domains and footers ("propulsé par", "powered by") reveal the real provider.
@@ -253,7 +314,7 @@ Rules:
 - Do at most 4 web searches.
 Return with final_answer a Python dict with exactly these keys:
   provider (the vendor's commercial name, lowercase), legal_entity, provider_website
-  (domain), club_website, league, ticketing_url,
+  (domain), club_website, ticketing_url,
   confidence ("high" = seen on the ticketing page, "medium" = from a search result,
   "low" = guess), evidence (one sentence a sales rep can check).
 """
@@ -301,7 +362,6 @@ def run_club(row):
         "provider": _text(out.get("provider"), "unknown").lower(),
         "legal_entity": _text(out.get("legal_entity")),
         "club_website": _text(out.get("club_website")),
-        "league": _text(out.get("league")),
         "provider_website": _text(out.get("provider_website")),
         "ticketing_url": _text(out.get("ticketing_url")),
         "confidence": _text(out.get("confidence"), "low").lower(),
