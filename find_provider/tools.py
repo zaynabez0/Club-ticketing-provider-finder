@@ -6,13 +6,12 @@ the agent's behaviour.
 import re
 from urllib.parse import urljoin, urlparse
 
-import requests
 from openai import OpenAI
 from smolagents import Tool, tool
 
-from .config import HEADERS, RENDER_JS, SEARCH_MODEL
+from .config import RENDER_JS, SEARCH_MODEL
 from .utils import _attr_bases, _base, _page_text, _squash
-from .web import _clues, _cname_chain, _get, _needs_js, _render
+from .web import _clues, _cname_chain, _get, _needs_js, _render, _request
 
 _openai = OpenAI()
 
@@ -44,7 +43,7 @@ class WebSearchTool(Tool):
         self.texts.append(resp.output_text)
         return resp.output_text[:3000]
 
-TICKET_WORDS = ("billet", "ticket", "abonn", "boutique-billet", "shop")
+TICKET_WORDS = ("billet", "ticket", "abonn", "shop")
 
 
 @tool
@@ -73,7 +72,7 @@ def _inspect_ticketing_page(url: str, record=None) -> str:
                 continue
             seen.add(u)
             try:
-                r = requests.get(u, headers=HEADERS, timeout=12, allow_redirects=True)
+                r = _request(u)
                 final_url, status, html = r.url, r.status_code, r.text
             except Exception as e:
                 r, final_url, status, html = None, u, 0, ""
@@ -100,8 +99,7 @@ def _inspect_ticketing_page(url: str, record=None) -> str:
                 full = urljoin(final_url, href)
                 if any(w in full.lower() for w in TICKET_WORDS) and full not in ticket_links:
                     ticket_links.append(full)
-            base = ".".join(host.split(".")[-2:])
-            domains, mentions = _clues(html, base, contacted)
+            domains, mentions = _clues(html, _base(host), contacted)
             report.append(
                 f"- {u} -> final URL {final_url} (HTTP {status}, {how})\n"
                 f"  CNAME chain: {cnames or 'none'}\n"
@@ -144,9 +142,6 @@ def _company_sentences(html: str) -> list[str]:
                 found.append(s)
     return found
 
-_fetch = _get  # alias used inside _who_operates, whose local _get adds the recording
-
-
 @tool
 def who_operates(domain: str) -> str:
     """Finds the company that operates a ticketing domain. Reads the domain's homepage
@@ -163,21 +158,21 @@ def who_operates(domain: str) -> str:
 def _who_operates(domain: str, record=None) -> str:
     """Logic of who_operates. record(requested, final, cnames, html), if given, is called
     for each page fetched: a side effect only, no extra request."""
-    def _get(url):  # same fetch as the module-level _get, plus the recording side effect
-        r = _fetch(url)
+    def fetch(url):  # _get plus the recording side effect
+        r = _get(url)
         if r is not None:
             _safe_record(record, url, r.url, [], r.text)  # who_operates computes no CNAME
         return r
 
     host = urlparse(domain if "://" in domain else f"https://{domain}").hostname or domain
     hosts = [host]
-    base = ".".join(host.split(".")[-2:])
+    base = _base(host)
     if base != host:
         hosts.append(base)  # a white-label sub-domain: also read the parent site
 
     report = []
     for h in hosts:
-        home = _get(f"https://{h}") or _get(f"http://{h}")
+        home = fetch(f"https://{h}") or fetch(f"http://{h}")
         if home is None:
             report.append(f"## {h}: could not open")
             continue
@@ -193,7 +188,7 @@ def _who_operates(domain: str, record=None) -> str:
 
         found, read = False, set()
         for i, url in enumerate(pages[:5]):
-            r = home if i == 0 else _get(url)
+            r = home if i == 0 else fetch(url)
             if r is None or r.url in read:  # several links can redirect to the same page
                 continue
             read.add(r.url)

@@ -28,7 +28,7 @@ find_provider/
   tools.py        the three tools
   web.py          page download, browser rendering, DNS, clues in a page
   confidence.py   objective confidence score
-  config.py       models, prices, score weights and thresholds
+  config.py       models, prices, score weights, time limit, output columns
   utils.py        text, URL and HTML helpers
 evaluate.py       scores runs against labelled clubs
 clubs.csv         input
@@ -45,7 +45,8 @@ echo 'OPENAI_API_KEY=sk-...' > .env   # read automatically, ignored by git
 python -m find_provider clubs.csv     # -> results.csv
 ```
 
-Options: `-o other.csv`, `--workers 8`.
+Options: `-o other.csv`, `--workers 8`. Rows are written as soon as they are ready,
+so an interrupted run keeps the clubs already done.
 
 To render JavaScript-built pages, also run `python -m playwright install chromium`.
 Without it, those pages are read as plain HTML.
@@ -59,6 +60,9 @@ Environment variables (all optional except the key):
 | `SEARCH_MODEL` | `gpt-4.1-mini` | model used for web search |
 | `PRICE_IN_PER_M`, `PRICE_OUT_PER_M`, `PRICE_PER_SEARCH` | 0.40, 1.60, 0.025 | prices for the cost estimate (check openai.com/api/pricing) |
 | `RENDER_JS` | `auto` | browser rendering: `auto`, `always` or `never` |
+
+Each block of code the agent runs, tool calls included, may take up to
+`CODE_TIMEOUT_SECONDS` (180 s, in `config.py`; the smolagents default is 30 s).
 
 ## Output columns
 

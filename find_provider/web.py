@@ -7,12 +7,18 @@ import dns.resolver
 import requests
 
 from .config import HEADERS
+from .utils import _page_text
+
+
+def _request(url: str):
+    """GET a page, following redirects. Raises on network errors."""
+    return requests.get(url, headers=HEADERS, timeout=12, allow_redirects=True)
 
 
 def _get(url: str):
     """GET a page; None if it fails or returns an HTTP error."""
     try:
-        r = requests.get(url, headers=HEADERS, timeout=12, allow_redirects=True)
+        r = _request(url)
         return r if r.ok else None
     except Exception:
         return None
@@ -40,8 +46,7 @@ JS_APP_RE = re.compile(r"""id=["'](?:root|app|__next|__nuxt)["']|__NEXT_DATA__|_
 
 def _needs_js(html: str) -> bool:
     """True when the raw HTML is probably an empty shell filled in by JavaScript."""
-    body = re.sub(r"(?is)<(script|style|noscript)\b.*?</\1>", " ", html)
-    visible = " ".join(re.sub(r"<[^>]+>", " ", body).split())
+    visible = " ".join(_page_text(html).split())
     return len(visible) < 400 or bool(JS_APP_RE.search(html))
 
 _BROWSERS = threading.Semaphore(3)  # at most 3 headless browsers at once, whatever --workers
@@ -73,7 +78,7 @@ def _render(url: str):
             return None
 
 
-def _clues(html: str, base_host: str, extra_hosts=()) -> tuple[list[str], list[str]]:
+def _clues(html: str, base: str, extra_hosts=()) -> tuple[list[str], list[str]]:
     """Generic clues, no provider list: the external domains the page loads or links to
     (scripts, iframes, links), the domains named inside its JavaScript/JSON (widgets and
     API endpoints of JavaScript-built pages), and any 'powered by' / 'propulsé par'
@@ -83,8 +88,7 @@ def _clues(html: str, base_host: str, extra_hosts=()) -> tuple[list[str], list[s
     for script in re.findall(r"(?is)<script\b[^>]*>(.*?)</script>", html):  # inline JS / JSON
         hosts.update(m.lower() for m in JS_URL_RE.findall(script))
     hosts.update(extra_hosts)
-    domains = {h for h in hosts if h and not h.endswith(base_host)}
-    text = re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", html)  # mentions: visible text only
-    text = re.sub(r"<[^>]+>", " ", text)
+    domains = {h for h in hosts if h and h != base and not h.endswith("." + base)}
+    text = _page_text(html)  # mentions: visible text only
     mentions = re.findall(r"(?i)(?:propuls[ée]+ par|powered by|billetterie (?:g[ée]r[ée]e )?par|r[ée]alis[ée] par)\s*:?\s*[\w .\-]{2,40}", text)
     return sorted(domains)[:40], [" ".join(m.split()) for m in mentions[:5]]

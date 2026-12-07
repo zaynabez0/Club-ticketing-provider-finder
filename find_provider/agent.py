@@ -7,8 +7,7 @@ from smolagents import CodeAgent, OpenAIServerModel
 from .confidence import score_confidence
 from .config import (AGENT_MODEL, CODE_TIMEOUT_SECONDS, COLUMNS, LEGAL_ENTITY_MAX_WORDS,
                      PRICE_IN_PER_M, PRICE_OUT_PER_M, PRICE_PER_SEARCH)
-from .tools import (InspectTool, WebSearchTool, WhoOperatesTool, inspect_ticketing_page,
-                    who_operates)
+from .tools import InspectTool, WebSearchTool, WhoOperatesTool
 from .utils import _first_words, _text
 
 TASK = """Find the ONLINE TICKETING PROVIDER currently used by this French sports club.
@@ -37,14 +36,12 @@ Rules:
 - Do at most 4 web searches.
 Return with final_answer a Python dict with exactly these keys:
   provider (the vendor's commercial name, lowercase), legal_entity, provider_website
-  (domain), club_website, ticketing_url,
-  confidence ("high" = seen on the ticketing page, "medium" = from a search result,
-  "low" = guess), evidence (one sentence a sales rep can check).
+  (domain), club_website, ticketing_url, evidence (one sentence a sales rep can check).
 """
 
 
-def make_agent(search, inspect=inspect_ticketing_page, who=who_operates):
-    """Build the CodeAgent and its three tools."""
+def make_agent(search, inspect, who):
+    """Build the CodeAgent with one club's three tools."""
     model = OpenAIServerModel(model_id=AGENT_MODEL, temperature=0)
     return CodeAgent(tools=[search, inspect, who], model=model,
                      max_steps=8, verbosity_level=0,
@@ -96,7 +93,7 @@ def run_club(row):
 
     # Objective confidence, computed from what the tools observed.
     try:
-        score, band, signals, _, _ = score_confidence(
+        score, band, signals = score_confidence(
             {**out, "provider": result["provider"]}, inspect, who, search)
     except Exception as e:  # scoring must never cost the club its row
         print(f"--- {club}: scoring error: {e} ---", flush=True)

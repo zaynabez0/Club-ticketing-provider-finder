@@ -1,5 +1,4 @@
 smolagents[openai]>=1.26
-openai>=1.60
 requests
 dnspython
 python-dotenv

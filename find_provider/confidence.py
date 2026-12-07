@@ -18,12 +18,12 @@ def _noisy_or(kinds) -> float:
 def score_confidence(out: dict, inspect: InspectTool, who: WhoOperatesTool,
                      search: WebSearchTool):
     """Score computed only from facts the tools recorded for this club, never by the model.
-    Returns (score 0-1, band, signals 'hosted+link', vendor_domain, conflict)."""
+    Returns (score 0-1, band, signals 'hosted+link')."""
     provider = _text(out.get("provider"), "unknown").lower()
     if provider == "unknown":
-        return 0.0, "low", "", "", ""
+        return 0.0, "low", ""
     if provider == "none":
-        return 0.0, "n/a", "", "", ""
+        return 0.0, "n/a", ""
 
     names = {_squash(provider), _label(_base(out.get("provider_website"))),
              _squash(_text(out.get("legal_entity")).split(",")[0])}
@@ -86,14 +86,11 @@ def score_confidence(out: dict, inspect: InspectTool, who: WhoOperatesTool,
                   else "unsupported")
 
     score = _noisy_or(kinds)
-    rivals = sorted(b for b, k in observed.items()
-                    if "redirect" in k and b != vendor and not has_name(_label(b)))
-    conflict = ""
-    if rivals:
+    # The flow also redirects to a domain that is not the vendor's: lower the score.
+    if any("redirect" in k and b != vendor and not has_name(_label(b)) for b, k in observed.items()):
         score *= CONFLICT_FACTOR
-        conflict = "redirect to " + ", ".join(rivals)
 
     score = round(score, 2)
     band = "high" if score >= BAND_HIGH else "medium" if score >= BAND_MEDIUM else "low"
     signals = "+".join(sorted(kinds, key=lambda k: (-WEIGHTS[k], k)))
-    return score, band, signals, vendor, conflict
+    return score, band, signals

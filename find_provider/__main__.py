@@ -9,6 +9,7 @@ import csv
 from concurrent.futures import ThreadPoolExecutor
 
 from .agent import run_club
+from .config import COLUMNS
 
 
 def main():
@@ -21,15 +22,21 @@ def main():
 
     with open(args.input_csv, newline="", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
-    with ThreadPoolExecutor(args.workers) as pool:
-        results = list(pool.map(run_club, rows))
-    with open(args.output, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=list(results[0].keys()))
+    if not rows:
+        print(f"No clubs in {args.input_csv}.")
+        return
+    total = 0.0
+    # Rows are written in input order as soon as they are ready: a crash keeps them.
+    with open(args.output, "w", newline="", encoding="utf-8") as f, \
+            ThreadPoolExecutor(args.workers) as pool:
+        w = csv.DictWriter(f, fieldnames=COLUMNS)
         w.writeheader()
-        w.writerows(results)
-    total = sum(r["est_cost_usd"] for r in results)
-    print(f"\n{len(results)} clubs -> {args.output} | est. cost ${total:.2f} "
-          f"(${total / len(results):.3f}/club)")
+        for result in pool.map(run_club, rows):
+            w.writerow(result)
+            f.flush()
+            total += result["est_cost_usd"]
+    print(f"\n{len(rows)} clubs -> {args.output} | est. cost ${total:.2f} "
+          f"(${total / len(rows):.3f}/club)")
 
 
 if __name__ == "__main__":
