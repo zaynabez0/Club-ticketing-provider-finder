@@ -5,28 +5,50 @@ provider of each club.
 
 ## How it works
 
-One smolagents `CodeAgent` per club, with two tools:
+One smolagents `CodeAgent` per club, with three tools:
 
 | Tool | What it does | Cost |
 |---|---|---|
 | `web_search` | OpenAI web search: finds the official site and billetterie page | paid (OpenAI) |
-| `inspect_ticketing_page` | Opens the site and its ticketing links, follows redirects, reads DNS CNAME records, lists the external domains the page uses and any "powered by" mentions | free |
+| `inspect_ticketing_page` | Opens a page and its ticketing links: redirects, DNS CNAME records, external domains, "powered by" mentions | free |
+| `who_operates` | Reads a domain's homepage and legal pages to find the company behind it | free |
 
 White-label ticketing (e.g. `billetterie.club.fr`) usually gives the provider away
 through a redirect, a CNAME, a script or a "propulsé par" footer. The agent starts
-with no list of providers: it works the provider out from these clues. The agent reports
-the provider, the ticketing URL, a confidence level and one sentence of evidence.
+with no list of providers: it works the provider out from these clues. After the run,
+a confidence score is computed in Python from what the tools actually observed.
 Clubs run in parallel (8 threads by default).
 
+## Project layout
+
+```
+find_provider/
+  __main__.py     command line: read the CSV, run clubs in parallel, write results
+  agent.py        task prompt, agent construction, processing of one club
+  tools.py        the three tools
+  web.py          page download, browser rendering, DNS, clues in a page
+  confidence.py   objective confidence score
+  config.py       models, prices, score weights and thresholds
+  utils.py        text, URL and HTML helpers
+evaluate.py       scores runs against labelled clubs
+clubs.csv         input
+labelled.csv      expected providers, for evaluation only
+```
+
 ## Run
+
+From the repository root:
 
 ```bash
 pip install -r requirements.txt
 echo 'OPENAI_API_KEY=sk-...' > .env   # read automatically, ignored by git
-python find_provider.py clubs.csv            # -> results.csv
+python -m find_provider clubs.csv     # -> results.csv
 ```
 
 Options: `-o other.csv`, `--workers 8`.
+
+To render JavaScript-built pages, also run `python -m playwright install chromium`.
+Without it, those pages are read as plain HTML.
 
 Environment variables (all optional except the key):
 
@@ -36,19 +58,36 @@ Environment variables (all optional except the key):
 | `AGENT_MODEL` | `gpt-4.1-mini` | model that drives the agent |
 | `SEARCH_MODEL` | `gpt-4.1-mini` | model used for web search |
 | `PRICE_IN_PER_M`, `PRICE_OUT_PER_M`, `PRICE_PER_SEARCH` | 0.40, 1.60, 0.025 | prices for the cost estimate (check openai.com/api/pricing) |
+| `RENDER_JS` | `auto` | browser rendering: `auto`, `always` or `never` |
 
 ## Output columns
 
-`club_name, sport, provider, provider_website, ticketing_url, confidence, evidence, seconds, est_cost_usd`
+| Column | Meaning |
+|---|---|
+| `club_name`, `sport` | from the input |
+| `provider` | ticketing vendor; `none` if the club sells no tickets online, `unknown` if the agent could not tell |
+| `legal_entity` | company behind it (first 2 words) |
+| `club_website`, `provider_website`, `ticketing_url` | links found |
+| `evidence` | one sentence to check the answer |
+| `confidence` | computed band: `high`, `medium`, `low`, or `n/a` for `none` |
+| `confidence_score` | 0 to 1 |
+| `signals` | observations behind the score, strongest first |
+| `vendor_domain` | domain the observations point to |
+| `conflict` | set when the flow also redirects somewhere unexplained |
+| `confidence_model` | the model's own confidence, for comparison |
+| `seconds`, `est_cost_usd` | time and estimated cost |
 
-`provider` is `none` when the club sells no tickets online and `unknown` when the
-agent could not tell.
+## Confidence score
+
+Each observation has a fixed weight, set in `config.py` (e.g. redirect or CNAME 0.90,
+link 0.45, web search only 0.25). They combine as `1 - product(1 - weight)`.
+`high` is 0.85 or more, `medium` 0.60 or more. The weights are not calibrated.
 
 ## Evaluate
 
 ```bash
-python find_provider.py clubs.csv -o run1.csv
-python find_provider.py clubs.csv -o run2.csv
+python -m find_provider clubs.csv -o run1.csv
+python -m find_provider clubs.csv -o run2.csv
 python evaluate.py labelled.csv run1.csv run2.csv
 ```
 
