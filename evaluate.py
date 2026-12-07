@@ -1,10 +1,9 @@
-"""Score one or two runs against labelled clubs.
+"""Score a run against labelled clubs.
 
-    python evaluate.py labelled.csv run1.csv [run2.csv]
+    python evaluate.py labelled.csv run.csv
 
 Prints accuracy, how often the agent says "unknown", precision when it does answer,
-the answer confidence vs. correctness, cost and time per club, and (with two runs)
-how often the same club gets the same answer twice.
+the answer confidence vs. correctness, and cost and time per club.
 """
 import csv
 import sys
@@ -53,16 +52,9 @@ def score(gold, run, label):
 
 
 def main():
-    gold = load(sys.argv[1])
-    runs = [load(p) for p in sys.argv[2:]]
-    for path, run in zip(sys.argv[2:], runs):
-        score(gold, run, path)
-    if len(runs) == 2:
-        a, b = runs
-        common = [c for c in a if c in b]
-        same = sum(norm(a[c]["provider"]) == norm(b[c]["provider"]) for c in common)
-        print(f"\n== consistency: same answer on both runs for {same}/{len(common)} "
-              f"= {same / len(common):.0%}")
+    if len(sys.argv) != 3:
+        sys.exit("usage: python evaluate.py labelled.csv run.csv")
+    score(load(sys.argv[1]), load(sys.argv[2]), sys.argv[2])
 
 
 if __name__ == "__main__":

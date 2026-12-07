@@ -30,7 +30,8 @@ find_provider/
   confidence.py   objective confidence score
   config.py       models, prices, score weights, time limit, output columns
   utils.py        text, URL and HTML helpers
-evaluate.py       scores runs against labelled clubs
+evaluate.py       scores a run against labelled clubs
+consistency.py    compares the answers of two runs
 clubs.csv         input
 labelled.csv      expected providers, for evaluation only
 ```
@@ -89,11 +90,20 @@ redirects somewhere unexplained.
 
 ```bash
 python -m find_provider clubs.csv -o run1.csv
-python -m find_provider clubs.csv -o run2.csv
-python evaluate.py labelled.csv run1.csv run2.csv
+python evaluate.py labelled.csv run1.csv
 ```
 
 Prints accuracy, precision when the agent answers, correctness by confidence level,
-cost and time per club, and the share of clubs with the same answer on both runs.
+and cost and time per club.
+
+To check that answers are stable, run twice and compare the two runs:
+
+```bash
+python -m find_provider clubs.csv -o run2.csv
+python consistency.py run1.csv run2.csv
+```
+
+Prints the share of clubs with the same provider and provider website on both runs,
+agreement by confidence band, and the clubs whose answers differ.
 `labelled.csv` holds the 20 clubs from the brief and is used **only** for evaluation;
 the agent never sees it. Add your own labelled clubs to it.

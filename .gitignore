@@ -12,7 +12,8 @@ provider2/
 .mypy_cache/
 .ruff_cache/
 
-# Script outputs (inputs clubs.csv and labelled.csv stay tracked)
+# Script inputs/outputs
+clubs.csv
 results.csv
 run*.csv
 

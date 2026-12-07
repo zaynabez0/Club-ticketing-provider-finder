@@ -1,7 +1,4 @@
 """The agent's three tools: web_search, inspect_ticketing_page and who_operates.
-
-The docstrings of the @tool functions are read by the model: editing them changes
-the agent's behaviour.
 """
 import re
 from urllib.parse import urljoin, urlparse
@@ -22,7 +19,7 @@ class WebSearchTool(Tool):
     name = "web_search"
     description = "Searches the web and returns a short answer with the source URLs."
     inputs = {"query": {"type": "string",
-                        "description": 'The search query, e.g. "SLUC Nancy billetterie officielle".'}}
+                        "description": 'The search query'}}
     output_type = "string"
 
     def __init__(self):
@@ -56,7 +53,7 @@ def inspect_ticketing_page(url: str) -> str:
     'billetterie' page, then work out the provider from these clues.
 
     Args:
-        url: Full URL to inspect, e.g. "https://www.sluc-nancy.com".
+        url: Full URL to inspect.
     """
     return _inspect_ticketing_page(url)
 
@@ -150,7 +147,7 @@ def who_operates(domain: str) -> str:
     Call it on every ticketing domain you find, to get the company behind it.
 
     Args:
-        domain: a domain seen on the ticketing flow, e.g. "billetterie.lmbc.fr" or "eventori.io".
+        domain: a domain seen on the ticketing flow.
     """
     return _who_operates(domain)
 
