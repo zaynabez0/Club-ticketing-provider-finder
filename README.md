@@ -1,4 +1,4 @@
-# Club ticketing provider finder (smolagents)
+# Club ticketing provider finder
 
 Takes a CSV of clubs (`club_name,sport`) and writes `results.csv` with the ticketing
 provider of each club.
