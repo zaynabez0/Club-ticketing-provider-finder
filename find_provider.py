@@ -32,6 +32,15 @@ PRICE_PER_SEARCH = float(os.getenv("PRICE_PER_SEARCH", "0.025"))
 TICKET_WORDS = ("billet", "ticket", "abonn", "boutique-billet", "shop")
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; ticketing-finder/0.1)"}
 
+# --- objective confidence (computed in Python after the run; the agent never sees it) ---
+# Weight of each kind of observed fact, combined with a noisy-OR. Fixed, not calibrated.
+WEIGHTS = {"redirect": 0.90, "cname": 0.90, "iframe": 0.80, "form": 0.80, "hosted": 0.80,
+           "named": 0.60, "script": 0.60, "link": 0.45, "named_sitewide": 0.30,
+           "web_search": 0.25, "unsupported": 0.10}
+BAND_HIGH, BAND_MEDIUM = 0.85, 0.60   # score >= BAND_HIGH -> high, >= BAND_MEDIUM -> medium
+CONFLICT_FACTOR = 0.7                 # applied when the flow redirects to an unexplained domain
+MIN_NAME_LEN = 3                      # shorter vendor names match too much text to be used
+
 _openai = OpenAI()
 
 
@@ -120,6 +129,7 @@ class WebSearchTool(Tool):
     def __init__(self):
         super().__init__()
         self.calls = self.tokens_in = self.tokens_out = 0
+        self.texts: list[str] = []  # every answer returned, for score_confidence()
 
     def forward(self, query: str) -> str:
         self.calls += 1
@@ -131,21 +141,81 @@ class WebSearchTool(Tool):
         )
         self.tokens_in += resp.usage.input_tokens
         self.tokens_out += resp.usage.output_tokens
+        self.texts.append(resp.output_text)
         return resp.output_text[:3000]
 
 
-@tool
-def inspect_ticketing_page(url: str) -> str:
-    """Opens a web page (and up to 3 ticketing links found on it) and reports clues about
-    who runs the ticketing: final URL after redirects, DNS CNAME records of the host,
-    external domains the page loads scripts/iframes/links from or names in its
-    JavaScript (JavaScript-built pages are rendered in a browser), and 'powered by' /
-    'propulsé par' mentions. Use it on the club's official website and on its
-    'billetterie' page, then work out the provider from these clues.
+def _host(url_or_domain) -> str:
+    """Hostname of a URL or bare domain, lowercase ('' if none)."""
+    s = str(url_or_domain or "").strip()
+    if not s:
+        return ""
+    if "://" not in s and not s.startswith("//"):
+        s = "https://" + s
+    try:
+        return (urlparse(s).hostname or "").lower().rstrip(".")
+    except ValueError:
+        return ""
 
-    Args:
-        url: Full URL to inspect, e.g. "https://www.sluc-nancy.com".
-    """
+
+def _base(url_or_domain) -> str:
+    """Last two labels of the host: https://billetterie.club.fr/x -> club.fr."""
+    return ".".join(_host(url_or_domain).split(".")[-2:])
+
+
+def _squash(s) -> str:
+    """Lowercase, letters and digits only: 'See Tickets' -> 'seetickets'."""
+    return "".join(c for c in str(s or "").lower() if c.isalnum())
+
+
+def _attr_bases(html: str, tag: str, attr: str, page_url: str, page_base: str) -> set[str]:
+    """Base domains of <tag attr=...> URLs that are outside the page's own base domain."""
+    found = set()
+    for value in re.findall(rf'<{tag}\b[^>]*?\b{attr}=["\']([^"\']+)', html, re.I):
+        b = _base(urljoin(page_url, value.strip()))
+        if b and b != page_base:
+            found.add(b)
+    return found
+
+
+class InspectTool(Tool):
+    """Same behaviour for the agent as before; also records, for score_confidence(), the
+    raw facts of every page it opens (self.pages). One instance per club."""
+    name = "inspect_ticketing_page"
+    description = (
+        "Opens a web page (and up to 3 ticketing links found on it) and reports clues about "
+        "who runs the ticketing: final URL after redirects, DNS CNAME records of the host, "
+        "external domains the page loads scripts/iframes/links from or names in its "
+        "JavaScript (JavaScript-built pages are rendered in a browser), and 'powered by' / "
+        "'propulsé par' mentions. Use it on the club's official website and on its "
+        "'billetterie' page, then work out the provider from these clues.")
+    inputs = {"url": {"type": "string",
+                      "description": 'Full URL to inspect, e.g. "https://www.sluc-nancy.com".'}}
+    output_type = "string"
+
+    def __init__(self):
+        super().__init__()
+        self.pages: list[dict] = []
+
+    def _record(self, requested: str, final_url: str, cnames: list[str], html: str):
+        page_base = _base(final_url)
+        self.pages.append({
+            "requested": requested,
+            "final": final_url,
+            "cnames": list(cnames),
+            "iframe": _attr_bases(html, "iframe", "src", final_url, page_base),
+            "script": _attr_bases(html, "script", "src", final_url, page_base),
+            "form": _attr_bases(html, "form", "action", final_url, page_base),
+            "links": _attr_bases(html, "a", "href", final_url, page_base),
+            "text": _squash(_page_text(html)),
+        })
+
+    def forward(self, url: str) -> str:
+        return _inspect(url, self._record)
+
+
+def _inspect(url: str, record=None) -> str:
+    """The page-opening logic; record(requested, final, cnames, html) is called per page."""
     report, to_visit, seen = [], [url], set()
     for depth in range(2):
         next_round = []
@@ -174,6 +244,11 @@ def inspect_ticketing_page(url: str) -> str:
                 continue
             host = urlparse(final_url).hostname or ""
             cnames = _cname_chain(host)
+            if record is not None:
+                try:
+                    record(u, final_url, cnames, html)
+                except Exception:
+                    pass  # recording facts must never break the tool
             links = re.findall(r'href=["\']([^"\'#]+)', html)
             ticket_links = []
             for href in links:
@@ -287,6 +362,123 @@ def who_operates(domain: str) -> str:
     return ("\n".join(report) or f"No company sentence found for {domain}.")[:4000]
 
 
+# --- objective confidence ----------------------------------------------------------------
+def _noisy_or(kinds) -> float:
+    miss = 1.0
+    for k in kinds:
+        miss *= 1 - WEIGHTS[k]
+    return 1 - miss
+
+
+def _norm_url(url) -> str:
+    """Host without www + path, no query, no trailing slash: for matching pages."""
+    s = str(url or "").strip()
+    if not s:
+        return ""
+    if "://" not in s:
+        s = "https://" + s
+    try:
+        p = urlparse(s)
+    except ValueError:
+        return ""
+    host = (p.hostname or "").lower()
+    host = host[4:] if host.startswith("www.") else host
+    return host + p.path.rstrip("/")
+
+
+def _label(base: str) -> str:
+    """First label of a base domain: weezevent.com -> weezevent."""
+    return _squash(base.split(".")[0]) if base else ""
+
+
+def score_confidence(out: dict, page_tool: InspectTool, search_tool: WebSearchTool):
+    """Score computed only from facts the tools recorded for this club, never by the model.
+    Returns (score 0-1, band, signals 'hosted+link', vendor_domain, conflict)."""
+    provider = _text(out.get("provider"), "unknown").lower()
+    if provider == "unknown":
+        return 0.0, "low", "", "", ""
+    if provider == "none":
+        return 0.0, "n/a", "", "", ""
+
+    # Names of the vendor, squashed.
+    names = {_squash(provider), _label(_base(out.get("provider_website"))),
+             _squash(_text(out.get("legal_entity")).split(",")[0])}
+    names = {n for n in names if len(n) >= MIN_NAME_LEN}
+
+    def has_name(s: str) -> bool:
+        return any(n in s for n in names)
+
+    # Page roles.
+    pages = page_tool.pages
+    home_key, ticket_key = _norm_url(out.get("club_website")), _norm_url(out.get("ticketing_url"))
+    club_base, ticket_base = _base(out.get("club_website")), _base(out.get("ticketing_url"))
+
+    def is_page(p, key):
+        return bool(key) and key in (_norm_url(p["requested"]), _norm_url(p["final"]))
+
+    home_pages = [p for p in pages if is_page(p, home_key)]
+    ticket_pages = [p for p in pages if is_page(p, ticket_key)]
+    club_pages = [p for p in pages if club_base and _base(p["final"]) == club_base]
+
+    # Observed domains (base domains other than the club's) and their signals.
+    observed: dict[str, set[str]] = {}
+
+    def add(base, kind):
+        if base and base != club_base:
+            observed.setdefault(base, set()).add(kind)
+
+    for p in pages:
+        if _base(p["final"]) != _base(p["requested"]):
+            add(_base(p["final"]), "redirect")
+        if p["cnames"] and _base(p["cnames"][0]) != _base(p["final"]):
+            add(_base(p["cnames"][0]), "cname")
+    home_embedded = set().union(*(p[k] for p in home_pages for k in ("iframe", "script", "form")))
+    for p in ticket_pages:
+        for kind in ("iframe", "script", "form"):
+            for b in p[kind] - home_embedded:  # embedded site-wide = builder/analytics
+                add(b, kind)
+    linking = {id(p): p for p in club_pages + ticket_pages}.values()
+    for p in linking:
+        for b in p["links"]:
+            add(b, "link")
+
+    # Vendor domain: named after the vendor; else named in evidence / platform_domain.
+    by_name = [b for b in observed if _label(b) and any(n in _label(b) or _label(b) in n for n in names)]
+    if not by_name:
+        hint = _squash(out.get("evidence")) + " " + _squash(out.get("platform_domain"))
+        by_name = [b for b in observed if len(_label(b)) >= MIN_NAME_LEN and _label(b) in hint]
+    vendor = max(by_name, key=lambda b: (_noisy_or(observed[b]), b)) if by_name else ""
+    kinds = set(observed.get(vendor, set()))
+
+    # Extra signals.
+    if vendor and ticket_base == vendor and "link" in kinds:
+        kinds.add("hosted")
+    own_bases = {club_base, ticket_base} - {"", vendor}
+    own_pages = [p for p in pages if _base(p["final"]) in own_bases]
+    on_home = any(has_name(p["text"]) for p in home_pages)
+    on_other = any(has_name(p["text"]) for p in own_pages if not any(p is h for h in home_pages))
+    if names and on_other:
+        kinds.add("named_sitewide" if on_home else "named")
+    if not kinds:
+        kinds.add("web_search" if names and any(has_name(_squash(t)) for t in search_tool.texts)
+                  else "unsupported")
+
+    score = _noisy_or(kinds)
+
+    # Conflict: the flow redirects to a domain that is neither the vendor's nor named after it.
+    rivals = sorted(b for b, k in observed.items()
+                    if "redirect" in k and b != vendor and not has_name(_label(b)))
+    conflict = ""
+    if rivals:
+        score *= CONFLICT_FACTOR
+        conflict = "redirect to " + ", ".join(rivals)
+
+    score = round(score, 2)
+    band = "high" if score >= BAND_HIGH else "medium" if score >= BAND_MEDIUM else "low"
+    signals = "+".join(sorted(kinds, key=lambda k: (-WEIGHTS[k], k)))
+    return score, band, signals, vendor, conflict
+
+
 # --- the agent ---------------------------------------------------------------------------
 TASK = """Find the ONLINE TICKETING PROVIDER currently used by this French sports club.
 Club: {club} | Sport: {sport}
@@ -314,15 +506,16 @@ Rules:
 - Do at most 4 web searches.
 Return with final_answer a Python dict with exactly these keys:
   provider (the vendor's commercial name, lowercase), legal_entity, provider_website
-  (domain), club_website, ticketing_url,
-  confidence ("high" = seen on the ticketing page, "medium" = from a search result,
-  "low" = guess), evidence (one sentence a sales rep can check).
+  (domain), platform_domain (the domain on the ticketing flow that belongs to the vendor,
+  e.g. hubber.fr, eventori.io, weezevent.com; "" if none), club_website (the club's
+  homepage URL), ticketing_url (the page where tickets are sold, as you opened it with
+  inspect_ticketing_page), evidence (one sentence a sales rep can check).
 """
 
 
-def make_agent(search):
+def make_agent(search, inspect):
     model = OpenAIServerModel(model_id=AGENT_MODEL, temperature=0)
-    return CodeAgent(tools=[search, inspect_ticketing_page, who_operates], model=model,
+    return CodeAgent(tools=[search, inspect, who_operates], model=model,
                      max_steps=8, verbosity_level=0)
 
 
@@ -336,8 +529,9 @@ def _text(value, default=""):
 def run_club(row):
     club, sport = row["club_name"].strip(), row["sport"].strip()
     start = time.time()
-    search = WebSearchTool()
-    agent = make_agent(search)
+    # one set of tools per club: the facts they record feed score_confidence()
+    search, inspect = WebSearchTool(), InspectTool()
+    agent = make_agent(search, inspect)
     try:
         out = agent.run(TASK.format(club=club, sport=sport))
         out = out if isinstance(out, dict) else {"provider": "unknown", "evidence": str(out)[:300]}
@@ -364,7 +558,6 @@ def run_club(row):
         "club_website": _text(out.get("club_website")),
         "provider_website": _text(out.get("provider_website")),
         "ticketing_url": _text(out.get("ticketing_url")),
-        "confidence": _text(out.get("confidence"), "low").lower(),
         "evidence": _text(out.get("evidence")),
         "seconds": round(time.time() - start, 1),
         "est_cost_usd": round(cost, 4),
@@ -374,13 +567,23 @@ def run_club(row):
     if result["provider"] == "none" and result["ticketing_url"]:
         result["provider"] = "unknown"
         result["evidence"] = "Ticketing page found but provider not identified. " + result["evidence"]
-    # "unknown" can never be high confidence.
-    if result["provider"] == "unknown":
-        result["confidence"] = "low"
+
+    try:
+        score, band, signals, vendor, conflict = score_confidence(
+            {**out, "provider": result["provider"]}, inspect, search)
+    except Exception as e:  # scoring must never cost the club its row
+        score, band, signals, vendor, conflict = 0.0, "low", "", "", f"scoring error: {e}"[:120]
+    result.update(confidence=band, confidence_score=score, signals=signals,
+                  vendor_domain=vendor, conflict=conflict)
 
     print(f"[{result['seconds']:>5}s ${result['est_cost_usd']:.3f}] {club}: "
-          f"{result['provider']} ({result['confidence']})", flush=True)
+          f"{result['provider']} ({band} {score:.2f}{' ' + signals if signals else ''})", flush=True)
     return result
+
+
+COLUMNS = ["club_name", "sport", "provider", "legal_entity", "club_website", "provider_website",
+           "ticketing_url", "confidence", "confidence_score", "signals", "vendor_domain",
+           "conflict", "evidence", "seconds", "est_cost_usd"]
 
 def main():
     p = argparse.ArgumentParser()
@@ -394,7 +597,7 @@ def main():
     with ThreadPoolExecutor(args.workers) as pool:
         results = list(pool.map(run_club, rows))
     with open(args.output, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=list(results[0].keys()))
+        w = csv.DictWriter(f, fieldnames=COLUMNS, restval="")
         w.writeheader()
         w.writerows(results)
     total = sum(r["est_cost_usd"] for r in results)
