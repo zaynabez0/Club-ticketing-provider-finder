@@ -5,8 +5,8 @@ import traceback
 from smolagents import CodeAgent, OpenAIServerModel
 
 from .confidence import score_confidence
-from .config import (AGENT_MODEL, COLUMNS, LEGAL_ENTITY_MAX_WORDS, PRICE_IN_PER_M, PRICE_OUT_PER_M,
-                     PRICE_PER_SEARCH)
+from .config import (AGENT_MODEL, CODE_TIMEOUT_SECONDS, COLUMNS, LEGAL_ENTITY_MAX_WORDS,
+                     PRICE_IN_PER_M, PRICE_OUT_PER_M, PRICE_PER_SEARCH)
 from .tools import (InspectTool, WebSearchTool, WhoOperatesTool, inspect_ticketing_page,
                     who_operates)
 from .utils import _first_words, _text
@@ -47,7 +47,8 @@ def make_agent(search, inspect=inspect_ticketing_page, who=who_operates):
     """Build the CodeAgent and its three tools."""
     model = OpenAIServerModel(model_id=AGENT_MODEL, temperature=0)
     return CodeAgent(tools=[search, inspect, who], model=model,
-                     max_steps=8, verbosity_level=0)
+                     max_steps=8, verbosity_level=0,
+                     executor_kwargs={"timeout_seconds": CODE_TIMEOUT_SECONDS})
 
 
 def run_club(row):
