@@ -1,4 +1,4 @@
-# Finding a club's ticketing provider: note for the sales team
+# Note for the sales manager
 
 ## How it works
 An AI agent follows these steps:

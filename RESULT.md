@@ -1,4 +1,4 @@
-# Results
+# Results' analysis
 
 Two independent runs on the 20 labelled clubs (`labelled.csv`) `run1.csv` and `run2.csv`. 
 
