@@ -1,4 +1,4 @@
-# Note for the sales manager
+# Note 
 
 ## How it works
 An AI agent follows these steps:
