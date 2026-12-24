@@ -98,7 +98,7 @@ redirects somewhere unexplained.
 ## Evaluation and consistency
 
 The results of two runs on the 20 labelled clubs (accuracy, confidence, cost, time,
-consistency) are in [Results.md](Results.md).
+consistency) are in [RESULTS.md](RESULTS.md).
 
 **Evaluation against labelled data**
 
